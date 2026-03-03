@@ -1,12 +1,21 @@
 #include <cuda_runtime.h>
 #include <cuda_fp16.h>
+#include <cuda_bf16.h>
 #include <limits>
 
 // Lightweight typedef so the CppJitModule-generated extern "C" wrapper
-// (which uses c10::Half parameter types via typeName<T>()) can compile
+// (which uses c10::Half/BFloat16 parameter types via typeName<T>()) can compile
 // without pulling in the full PyTorch c10 header tree.
 // ABI-compatible: both are alignas(2), 2-byte unsigned short layout.
-namespace c10 { using Half = __half; }
+namespace c10 {
+  using Half = __half;
+  using BFloat16 = __nv_bfloat16;
+}
+
+// TypeName<c10::BFloat16> has no specialization in PersistentSoftmax.cuh,
+// so typeid(T).name() returns the mangled name which is used as a template
+// argument in the CppJitModule-generated wrapper. Alias it here.
+using N3c108BFloat16E = __nv_bfloat16;
 
 #define C10_WARP_SIZE 32
 
