@@ -540,7 +540,7 @@ bool try_run_mha_bwd_jit_impl(Flash_bwd_params &params, cudaStream_t stream,
   // Kernel 1: dot_do_o (preprocess) — smem = 0
   // -----------------------------------------------------------------------
   {
-    auto Instance = get_bwd_module().instantiate(
+    auto &Instance = get_bwd_module().instantiate(
         "flash_bwd_dot_do_o_jit",
         to_template_bool(!params.deterministic),  // Clear_dQaccum
         Config->KernelTraitsName);
@@ -554,7 +554,7 @@ bool try_run_mha_bwd_jit_impl(Flash_bwd_params &params, cudaStream_t stream,
   // -----------------------------------------------------------------------
   {
     const size_t SmemSize = Config->SmemSize1colblock;
-    auto Instance = get_bwd_module().instantiate(
+    auto &Instance = get_bwd_module().instantiate(
         "flash_bwd_dq_dk_dv_jit", Config->KernelTraitsName,
         to_template_bool(Is_dropout_t), to_template_bool(Is_causal),
         to_template_bool(Is_local_t), to_template_bool(Has_alibi),
@@ -571,7 +571,7 @@ bool try_run_mha_bwd_jit_impl(Flash_bwd_params &params, cudaStream_t stream,
   {
     const size_t SmemSize = Config->SmemdQSize;
     const int nsplits = !params.deterministic ? 1 : gridDimx;
-    auto Instance = get_bwd_module().instantiate(
+    auto &Instance = get_bwd_module().instantiate(
         "flash_bwd_convert_dq_jit", Config->KernelTraitsName);
     Instance.launch(GridM, Block, SmemSize,
                     reinterpret_cast<void *>(stream), params, nsplits);

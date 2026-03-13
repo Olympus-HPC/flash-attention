@@ -454,7 +454,7 @@ bool try_run_mha_fwd_jit_fp16(Flash_fwd_params &params, cudaStream_t stream) {
   const dim3 Block(Config->NThreads, 1, 1);
   const size_t SmemSize = Config->SmemSize;
 
-  auto Instance = get_module().instantiate(
+  auto &Instance = get_module().instantiate(
       "flash_fwd_kernel_jit", Config->KernelTraitsName,
       to_template_bool(Is_dropout_t), to_template_bool(Is_causal),
       to_template_bool(Is_local), to_template_bool(Has_alibi),
@@ -510,7 +510,7 @@ bool try_run_mha_fwd_jit_bf16(Flash_fwd_params &params, cudaStream_t stream) {
   const dim3 Block(Config->NThreads, 1, 1);
   const size_t SmemSize = Config->SmemSize;
 
-  auto Instance = get_module().instantiate(
+  auto &Instance = get_module().instantiate(
       "flash_fwd_kernel_jit", Config->KernelTraitsName,
       to_template_bool(Is_dropout_t), to_template_bool(Is_causal),
       to_template_bool(Is_local), to_template_bool(Has_alibi),
