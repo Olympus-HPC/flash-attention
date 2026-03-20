@@ -227,7 +227,8 @@ __global__ void flash_fwd_splitkv_combine_kernel_jit(const flash_fwd_params_t pa
 auto &get_splitkv_module() {
   static const std::string Code = get_splitkv_jit_kernel_code();
   static auto Module = std::make_unique<proteus::CppJitModule>(
-      "cuda", Code, get_extra_args());
+      "cuda", Code, get_extra_args(), proteus::CppJitCompilerBackend::Nvcc);
+
   return *Module;
 }
 
@@ -297,7 +298,7 @@ bool try_run_mha_fwd_splitkv_jit_impl(
   const dim3 Block(Config->NThreads, 1, 1);
   const size_t SmemSize = Config->SmemSize;
 
-  auto MainInstance = get_splitkv_module().instantiate(
+  auto &MainInstance = get_splitkv_module().instantiate(
       "flash_fwd_splitkv_kernel_jit", Config->KernelTraitsName,
       to_template_bool(Is_causal),
       to_template_bool(Is_local && !Is_causal),
@@ -308,10 +309,19 @@ bool try_run_mha_fwd_splitkv_jit_impl(
       to_template_bool(Split),
       to_template_bool(Append_KV));
 
+  MainInstance.setFuncAttribute(
+      proteus::CppJitFuncAttribute::MaxDynamicSharedMemorySize, SmemSize);
+
   auto t0_main = std::chrono::steady_clock::now();
-  MainInstance.launch(Grid, Block, SmemSize,
+  auto Ret = MainInstance.launch(Grid, Block, SmemSize,
                       reinterpret_cast<void *>(stream), params);
   auto t1_main = std::chrono::steady_clock::now();
+  if (static_cast<int>(Ret) != cudaSuccess) {
+    std::fprintf(
+        stderr, "%s:%d: Failed to launch flash_fwd_splitkv_kernel_jit: %s\n",
+        __FILE__, __LINE__, cudaGetErrorString(static_cast<cudaError_t>(static_cast<int>(Ret))));
+    std::abort();
+  }
   auto ms_main = std::chrono::duration_cast<std::chrono::milliseconds>(t1_main - t0_main).count();
   std::fprintf(stderr, "[proteus-jit] %s h=%d main_launch %ld ms\n",
                DtypeLabel, Config->HeadDim, ms_main);
@@ -334,17 +344,25 @@ bool try_run_mha_fwd_splitkv_jit_impl(
         (params.b * params.h * params.seqlen_q + CombBlockM - 1) / CombBlockM);
     const dim3 BlockCombine(Config->NThreads, 1, 1);
 
-    auto CombineInstance = get_splitkv_module().instantiate(
+    auto &CombineInstance = get_splitkv_module().instantiate(
         "flash_fwd_splitkv_combine_kernel_jit", Config->KernelTraitsName,
         std::to_string(CombBlockM).c_str(),
         std::to_string(LogMaxSplits).c_str(),
         to_template_bool(Is_even_K_t));
 
     auto t0_comb = std::chrono::steady_clock::now();
-    CombineInstance.launch(GridCombine, BlockCombine, /*smem=*/0,
+    auto Ret = CombineInstance.launch(GridCombine, BlockCombine, /*smem=*/0,
                            reinterpret_cast<void *>(stream), params);
     auto t1_comb = std::chrono::steady_clock::now();
     auto ms_comb = std::chrono::duration_cast<std::chrono::milliseconds>(t1_comb - t0_comb).count();
+    if (Ret != cudaSuccess) {
+      std::fprintf(
+          stderr,
+          "%s:%d: Failed to launch flash_fwd_splitkv_combine_kernel_jit: %s\n",
+          __FILE__, __LINE__,
+          static_cast<cudaError_t>(static_cast<int>(Ret)));
+      std::abort();
+    }
     std::fprintf(stderr, "[proteus-jit] %s h=%d combine_launch %ld ms\n",
                  DtypeLabel, Config->HeadDim, ms_comb);
     C10_CUDA_KERNEL_LAUNCH_CHECK();

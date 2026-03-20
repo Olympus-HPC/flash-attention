@@ -53,7 +53,7 @@ PROTEUS_BRANCH="${PROTEUS_BRANCH:-main}"
 PROTEUS_INSTALL="${PROTEUS_INSTALL:-}"
 
 # CUDA architectures to compile for (semicolon-separated)
-CUDA_ARCHS="${CUDA_ARCHS:-80;90}"
+CUDA_ARCHS="${CUDA_ARCHS:-90}"
 
 # Number of parallel build jobs
 JOBS="${JOBS:-$(nproc)}"
@@ -117,7 +117,7 @@ else
         git clone "${PROTEUS_REPO}" "${PROTEUS_SRC}"
     fi
     cd "${PROTEUS_SRC}"
-    git checkout "${PROTEUS_BRANCH}"
+    #git checkout "${PROTEUS_BRANCH}"
     cd "${INSTALL_DIR}"
 
     mkdir -p "${PROTEUS_BUILD}"
@@ -133,13 +133,15 @@ else
         -DCMAKE_CXX_COMPILER="${CLANG_BIN}/clang++" \
         -DCMAKE_INSTALL_PREFIX="${PROTEUS_INSTALL}" \
         -DCMAKE_BUILD_TYPE=RelWithDebInfo \
+        -DCMAKE_CUDA_ARCHITECTURES="${CUDA_ARCHS}" \
+        -DCMAKE_CUDA_COMPILER="${CLANG_BIN}/clang++" \
         -DCMAKE_EXPORT_COMPILE_COMMANDS=ON
 
     echo "Building Proteus (${JOBS} jobs)..."
     make -j"${JOBS}"
 
     echo "Installing Proteus..."
-    make install
+    make -j"${JOBS}" install
 
     echo "Proteus installed to: ${PROTEUS_INSTALL}"
     cd "${INSTALL_DIR}"
@@ -164,8 +166,10 @@ echo "=== Step 2: Building Flash-Attention with Proteus JIT ==="
 FA_SRC="${INSTALL_DIR}/flash-attention"
 
 if [ ! -d "${FA_SRC}" ]; then
-    echo "Cloning Flash-Attention (with submodules)..."
-    git clone --recurse-submodules -b "${FA_BRANCH}" "${FA_REPO}" "${FA_SRC}"
+    echo "Missing Flash-Attention source at ${FA_SRC}"
+    exit 1
+    #echo "Cloning Flash-Attention (with submodules)..."
+    #git clone --recurse-submodules -b "${FA_BRANCH}" "${FA_REPO}" "${FA_SRC}"
 fi
 
 cd "${FA_SRC}"
@@ -177,7 +181,7 @@ PROTEUS_PREFIX="${PROTEUS_INSTALL}" \
 PROTEUS_LLVM_LIBDIR="${LLVM_DIR}" \
 PROTEUS_CLANG_LIBDIR="${LLVM_DIR}" \
 PROTEUS_CUDA_ROOT="${CUDA_ROOT}" \
-"${PYTHON_BIN}" setup.py build_ext --inplace
+"${PYTHON_BIN}" setup.py build_ext --build-lib build/fa-proteus --build-temp build/fa-proteus/temp
 
 # Verify the .so was built
 FA_SO=$(ls "${FA_SRC}"/flash_attn_2_cuda*.so 2>/dev/null | head -1)

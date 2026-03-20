@@ -4,16 +4,18 @@ import pickle
 import math
 import os
 
-if os.getenv("FLASH_ATTN_USE_PROTEUS_JIT") == "1":
-    # PyTorch's Proteus softmax path reads this at module-init time, so ensure
-    # it exists before importing torch.
-    cwd_softmax = "smax_kernel.cu"
-    local_softmax = os.path.join(os.path.dirname(__file__), "smax_kernel.cu")
-    if (not os.path.exists(cwd_softmax)) and os.path.exists(local_softmax):
-        try:
-            os.symlink(local_softmax, cwd_softmax)
-        except FileExistsError:
-            pass
+# This is needed only if you use the modified PyTorch for proteus compilation
+# and you do a pytorch execution of the benchmark.
+#if os.getenv("FLASH_ATTN_USE_PROTEUS_JIT") == "1":
+#    # PyTorch's Proteus softmax path reads this at module-init time, so ensure
+#    # it exists before importing torch.
+#    cwd_softmax = "smax_kernel.cu"
+#    local_softmax = os.path.join(os.path.dirname(__file__), "smax_kernel.cu")
+#    if (not os.path.exists(cwd_softmax)) and os.path.exists(local_softmax):
+#        try:
+#            os.symlink(local_softmax, cwd_softmax)
+#        except FileExistsError:
+#            pass
 
 import torch
 import torch.nn as nn
@@ -90,10 +92,14 @@ repeats = 30
 device = 'cuda'
 dtype = torch.float16
 
-bs_seqlen_vals = [(32, 512), (16, 1024), (8, 2048), (4, 4096), (2, 8192), (1, 16384)]
-causal_vals = [False, True]
-headdim_vals = [64, 128]
-dtype_vals = [torch.float16, torch.bfloat16]
+#bs_seqlen_vals = [(32, 512), (16, 1024), (8, 2048), (4, 4096), (2, 8192), (1, 16384)]
+bs_seqlen_vals = [(32, 512)]
+#causal_vals = [False, True]
+causal_vals = [False]
+#headdim_vals = [64, 128]
+headdim_vals = [64]
+#dtype_vals = [torch.float16, torch.bfloat16]
+dtype_vals = [torch.float16]
 dim = 2048
 dropout_p = 0.0
 
