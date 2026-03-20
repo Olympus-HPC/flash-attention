@@ -218,7 +218,8 @@ bool use_proteus_jit() {
   return Enabled;
 }
 
-std::vector<std::string> get_extra_args() {
+std::vector<std::string> get_extra_args(
+    proteus::CppJitCompilerBackend Backend) {
   const std::string SourceRoot = get_source_root();
   const std::string TorchInclude = get_torch_include_dir(SourceRoot);
   const std::string TorchApiInclude = get_torch_api_include_dir(TorchInclude);
@@ -231,7 +232,16 @@ std::vector<std::string> get_extra_args() {
       "-I" + TorchApiInclude,
       "-I" + TorchAtenInclude,
       "-I" + CudaInclude,
+      "-U__CUDA_NO_HALF_OPERATORS__",
+      "-U__CUDA_NO_HALF_CONVERSIONS__",
+      "-U__CUDA_NO_HALF2_OPERATORS__",
+      "-U__CUDA_NO_BFLOAT16_CONVERSIONS__",
   };
+  if (Backend == proteus::CppJitCompilerBackend::Nvcc) {
+    Args.push_back("--expt-relaxed-constexpr");
+    Args.push_back("--expt-extended-lambda");
+    Args.push_back("--use_fast_math");
+  }
   if (const char *DebugArgs = std::getenv("FLASH_ATTN_JIT_DEBUG_ARGS");
       DebugArgs != nullptr && std::strcmp(DebugArgs, "1") == 0) {
     for (const auto &Arg : Args) {
@@ -366,8 +376,9 @@ __global__ void flash_bwd_convert_dq_jit(const flash_bwd_params_t params,
 
 auto &get_bwd_module() {
   static const std::string JitKernelCode = get_bwd_jit_kernel_code();
+  static constexpr auto Backend = proteus::CppJitCompilerBackend::Nvcc;
   static auto Module = std::make_unique<proteus::CppJitModule>(
-      "cuda", JitKernelCode, get_extra_args());
+      "cuda", JitKernelCode, get_extra_args(Backend), Backend);
   return *Module;
 }
 
@@ -544,8 +555,14 @@ bool try_run_mha_bwd_jit_impl(Flash_bwd_params &params, cudaStream_t stream,
         "flash_bwd_dot_do_o_jit",
         to_template_bool(!params.deterministic),  // Clear_dQaccum
         Config->KernelTraitsName);
-    Instance.launch(GridM, Block, /*smem=*/0,
-                    reinterpret_cast<void *>(stream), params);
+    auto Ret = Instance.launch(GridM, Block, /*smem=*/0,
+                               reinterpret_cast<void *>(stream), params);
+    if (Ret != cudaSuccess) {
+      std::fprintf(stderr, "%s:%d: Kernel 1 launch failed with error code %s\n",
+                   __FILE__, __LINE__,
+                   cudaGetErrorString(static_cast<cudaError_t>(static_cast<int>(Ret))));
+      std::abort();
+    }
     C10_CUDA_KERNEL_LAUNCH_CHECK();
   }
 
@@ -560,8 +577,16 @@ bool try_run_mha_bwd_jit_impl(Flash_bwd_params &params, cudaStream_t stream,
         to_template_bool(Is_local_t), to_template_bool(Has_alibi),
         to_template_bool(Is_even_MN_t), to_template_bool(Is_even_K_t),
         to_template_bool(Is_softcap));
-    Instance.launch(GridN, Block, SmemSize,
-                    reinterpret_cast<void *>(stream), params);
+    Instance.setFuncAttribute(
+        proteus::CppJitFuncAttribute::MaxDynamicSharedMemorySize, SmemSize);
+    auto Ret = Instance.launch(GridN, Block, SmemSize,
+                               reinterpret_cast<void *>(stream), params);
+    if (Ret != cudaSuccess) {
+      std::fprintf(stderr, "%s:%d: Kernel 1 launch failed with error code %s\n",
+                   __FILE__, __LINE__,
+                   cudaGetErrorString(static_cast<cudaError_t>(static_cast<int>(Ret))));
+      std::abort();
+    }
     C10_CUDA_KERNEL_LAUNCH_CHECK();
   }
 
@@ -573,8 +598,17 @@ bool try_run_mha_bwd_jit_impl(Flash_bwd_params &params, cudaStream_t stream,
     const int nsplits = !params.deterministic ? 1 : gridDimx;
     auto &Instance = get_bwd_module().instantiate(
         "flash_bwd_convert_dq_jit", Config->KernelTraitsName);
-    Instance.launch(GridM, Block, SmemSize,
-                    reinterpret_cast<void *>(stream), params, nsplits);
+    Instance.setFuncAttribute(
+        proteus::CppJitFuncAttribute::MaxDynamicSharedMemorySize, SmemSize);
+    auto Ret =
+        Instance.launch(GridM, Block, SmemSize,
+                        reinterpret_cast<void *>(stream), params, nsplits);
+    if (Ret != cudaSuccess) {
+      std::fprintf(stderr, "%s:%d: Kernel 1 launch failed with error code %s\n",
+                   __FILE__, __LINE__,
+                   cudaGetErrorString(static_cast<cudaError_t>(static_cast<int>(Ret))));
+      std::abort();
+    }
     C10_CUDA_KERNEL_LAUNCH_CHECK();
   }
 
@@ -596,8 +630,6 @@ bool try_run_mha_bwd_jit_fp16(Flash_bwd_params &params, cudaStream_t stream) {
   bool result = try_run_mha_bwd_jit_impl(params, stream, Config);
   auto t1 = std::chrono::steady_clock::now();
   auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(t1 - t0).count();
-  std::fprintf(stderr, "[proteus-jit] bwd_fp16 h=%d launch %ld ms\n",
-               Config ? Config->HeadDim : params.d, ms);
   return result;
 }
 
@@ -610,8 +642,6 @@ bool try_run_mha_bwd_jit_bf16(Flash_bwd_params &params, cudaStream_t stream) {
   bool result = try_run_mha_bwd_jit_impl(params, stream, Config);
   auto t1 = std::chrono::steady_clock::now();
   auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(t1 - t0).count();
-  std::fprintf(stderr, "[proteus-jit] bwd_bf16 h=%d launch %ld ms\n",
-               Config ? Config->HeadDim : params.d, ms);
   return result;
 }
 

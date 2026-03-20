@@ -313,6 +313,7 @@ if not SKIP_CUDA_BUILD and not IS_ROCM:
                 "cuda",
                 "cudart_static",
                 "nvptxcompiler_static",
+                "nvrtc",
                 "dl",
                 "pthread",
                 "rt",
